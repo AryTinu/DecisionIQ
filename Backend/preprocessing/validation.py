@@ -2,6 +2,7 @@ import re
 from enum import Enum
 from typing import Any , Literal , Optional
 from pydantic import BaseModel, Field
+import numpy as np
 import pandas as pd
 
 class InferredType(str, Enum) :
@@ -11,31 +12,32 @@ class InferredType(str, Enum) :
     BOOLEAN = "boolean"
     STRING = "string"
 
-class SemanticRole(str, Enum) :
+class SemanticRole(str, Enum):
     TIMESTAMP = "timestamp"
-    TARGET_MATRIC = "target_matric"
+    TARGET_METRIC = "target_metric"
     DRIVER = "driver"
-    DIMENTION = "dimenstion"
+    DIMENSION = "dimension"
     IDENTIFIER = "identifier"
-    IGNOR = "ignor"
+    IGNORE = "ignore"
 
-class ColumnProfile(BaseModel) :
-    # confidance latter on needed field 
-    column_name : str 
-    inffered_type : InferredType
-    semantic_role : SemanticRole
-    null_count : int
-    null_ratio : float
-    unique_count : int
-    sample_values : list[any]
-    warnings : list[str] = Field(default_factory=list)
+class ColumnProfile(BaseModel):
+    column_name: str
+    inferred_type: InferredType
+    semantic_role: SemanticRole
+    null_count: int
+    null_ratio: float
+    unique_count: int
+    confidence: float
+    sample_values: list[Any]
+    warningss: list[str] = Field(default_factory=list)
 
-class ValidationReport(BaseModel) :
-    row_count : int
-    column_count : int
-    duplicate_row_count : int
-    global_warning : list[str] = Field(default_factory=list)
-    columns : list[ColumnProfile]
+class ValidationReport(BaseModel):
+    row_count: int
+    column_count: int
+    duplicate_row_count: int
+    is_valid_for_analysis: bool
+    global_warningss: list[str] = Field(default_factory=list)
+    columns: list[ColumnProfile]
 
 class ConfirmedColumnSpec(BaseModel) :
     column_name : str
@@ -56,7 +58,7 @@ def _clean_headers(
     """
     """
 
-    warning : list[str] = []
+    warnings : list[str] = []
     seen : dict[str, int] = {}
     new_cols : list[str] = []
 
@@ -64,12 +66,12 @@ def _clean_headers(
         name = col.strip() if col and col.strip() else f"Unnamed_col_{idx}"
         if name.startswith("Unnamed:") :
             name = f"unnamed_col_{idx}"
-            warning.append(f"Column {idx} had no header; renamed to '{name}'.")
+            warnings.append(f"Column {idx} had no header; renamed to '{name}'.")
         if name in seen :
             seen[name] += 1
             deduped = f"{name}_{seen[name]}"
-            warning.append(f"Duplicate header '{name}'; renamed to '{deduped}'.")
-            new_cols.append[deduped]
+            warnings.append(f"Duplicate header '{name}'; renamed to '{deduped}'.")
+            new_cols.append(deduped)
         else :
             seen[name] = 0 
             new_cols.append(name)
@@ -77,7 +79,7 @@ def _clean_headers(
     df = df.copy()
     df.columns = new_cols
 
-    return df, warning
+    return df, warnings
 
 
 def _infer_series_type(
@@ -85,7 +87,7 @@ def _infer_series_type(
 ) -> tuple[InferredType, float, list[str]] : 
     ""
 
-    warnings : list[str]
+    warningss : list[str] = []
     non_null = series.dropna().astype(str).str.strip()
     non_null = non_null[non_null.str.lower().isin({"", "null", "none", "na", "n/a", "-"}) == False]
 
@@ -107,13 +109,13 @@ def _infer_series_type(
     # check boolean
     bool_hits = sample.str.lower().isin(BOOL_TOKENS).sum()
     if bool_hits == n and sample.str.lower().nunique() <= 2:
-        return InferredType.BOOLEAN , 1.0, warnings
+        return InferredType.BOOLEAN , 1.0, warningss
 
     # preserve leading zeros for pincode mobile skus 
     has_leading_zeros = sample.str.match(r"^0\d+$").mean() > 0.2
     if has_leading_zeros :
-        warnings.append("Leading zeros detected; preserved as string to prevent ID truncation.")
-        return InferredType.STRING, 0.95, warnings
+        warningss.append("Leading zeros detected; preserved as string to prevent ID truncation.")
+        return InferredType.STRING, 0.95, warningss
 
     # replace symbols for numbers (currency)
     numeric_clean = sample.str.replace(r"[₹$€£,\s]", "", regex=True)
@@ -123,9 +125,9 @@ def _infer_series_type(
     if num_ratio >= 0.85 : 
         if num_ratio < 1.0 :
             bad_count = int(numeric_parsed.isna().sum())
-            warnings.append(f"{bad_count} sampled values could not be parsed as numbers.")
+            warningss.append(f"{bad_count} sampled values could not be parsed as numbers.")
         is_in = (numeric_parsed.dropna() % 1 == 0).all()
-        return InferredType.INTEGER if is_in else InferredType.FLOAT , round(num_ratio, 2), warnings
+        return (InferredType.INTEGER if is_in else InferredType.FLOAT) , round(num_ratio, 2), warningss
 
     # handeling date data
 
@@ -134,10 +136,10 @@ def _infer_series_type(
         dt_ratio = float(dt_parsed.notna().mean())
         if dt_ratio >= 0.85 :
             if dt_ratio < 1.0 :
-                warnings.append("Mixed or ambiguous date formats detected across rows.")
-            return InferredType.DATETIME, round(dt_ratio, 2), warnings
+                warningss.append("Mixed or ambiguous date formats detected across rows.")
+            return InferredType.DATETIME, round(dt_ratio, 2), warningss
 
-    return InferredType.STRING , 1.0, warnings
+    return InferredType.STRING , 1.0, warningss
 
 def _suggest_role(
     col_name : str ,
@@ -170,7 +172,7 @@ def profile_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, ValidationReport]
     Profiles an ingested DataFrame and returns cleaned headers + a ValidationReport
     for the Data Onboarding preview UI.
     """
-    global_warnings: list[str] = []
+    global_warningss: list[str] = []
 
     if df.empty:
         report = ValidationReport(
@@ -178,19 +180,19 @@ def profile_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, ValidationReport]
             column_count=0,
             duplicate_row_count=0,
             is_valid_for_analysis=False,
-            global_warnings=["Uploaded dataset has 0 rows."],
+            global_warningss=["Uploaded dataset has 0 rows."],
             columns=[],
         )
         return df, report
 
     # Drop completely empty rows
     df = df.dropna(how="all").reset_index(drop=True)
-    df, header_warnings = _clean_headers(df)
-    global_warnings.extend(header_warnings)
+    df, header_warningss = _clean_headers(df)
+    global_warningss.extend(header_warningss)
 
     dup_count = int(df.duplicated().sum())
     if dup_count > 0:
-        global_warnings.append(f"{dup_count} exact duplicate rows detected.")
+        global_warningss.append(f"{dup_count} exact duplicate rows detected.")
 
     profiles: list[ColumnProfile] = []
     total_rows = len(df)
@@ -202,9 +204,9 @@ def profile_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, ValidationReport]
         unique_count = int(series.nunique(dropna=True))
         unique_ratio = (unique_count / (total_rows - null_count)) if (total_rows - null_count) > 0 else 0.0
 
-        inferred_type, confidence, col_warnings = _infer_series_type(series)
+        inferred_type, confidence, col_warningss = _infer_series_type(series)
         if null_ratio > 0.3:
-            col_warnings.append(f"High missing value rate ({null_ratio * 100:.1f}%).")
+            col_warningss.append(f"High missing value rate ({null_ratio * 100:.1f}%).")
 
         role = _suggest_role(col, inferred_type, unique_ratio, unique_count)
         samples = series.dropna().head(3).tolist()
@@ -219,20 +221,77 @@ def profile_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, ValidationReport]
                 null_ratio=null_ratio,
                 unique_count=unique_count,
                 sample_values=samples,
-                warnings=col_warnings,
+                warningss=col_warningss,
             )
         )
 
     has_numeric = any(p.inferred_type in {InferredType.INTEGER, InferredType.FLOAT} for p in profiles)
     if not has_numeric:
-        global_warnings.append("No numeric columns detected; forecasting and What-If simulation require at least one metric.")
+        global_warningss.append("No numeric columns detected; forecasting and What-If simulation require at least one metric.")
 
     report = ValidationReport(
         row_count=total_rows,
         column_count=len(df.columns),
         duplicate_row_count=dup_count,
         is_valid_for_analysis=has_numeric and total_rows >= 5,
-        global_warnings=global_warnings,
+        global_warningss=global_warningss,
         columns=profiles,
     )
     return df, report
+
+def enforce_confirmed_schema(
+    df: pd.DataFrame,
+    specs: list[ConfirmedColumnSpec],
+) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """
+    Coerces DataFrame columns strictly according to user-confirmed types
+    and quarantines invalid rows instead of crashing.
+    """
+    df = df.copy()
+    row_errors: list[dict[str, Any]] = []
+    active_cols = [s.column_name for s in specs if s.confirmed_role != SemanticRole.IGNORE and s.column_name in df.columns]
+    df = df[active_cols]
+
+    for spec in specs:
+        if spec.confirmed_role == SemanticRole.IGNORE or spec.column_name not in df.columns:
+            continue
+
+        col = spec.column_name
+        s = df[col]
+
+        if spec.confirmed_type in {InferredType.INTEGER, InferredType.FLOAT}:
+            cleaned = s.astype(str).str.replace(r"[₹$€£,\s]", "", regex=True)
+            cleaned = cleaned.replace({"": np.nan, "None": np.nan, "nan": np.nan, "null": np.nan})
+            coerced = pd.to_numeric(cleaned, errors="coerce")
+
+            bad_mask = s.notna() & coerced.isna()
+            if bad_mask.any():
+                for idx in df.index[bad_mask]:
+                    row_errors.append({"row": int(idx), "column": col, "value": s.loc[idx], "error": f"Invalid {spec.confirmed_type.value}"})
+                if spec.drop_invalid_rows:
+                    df = df[~bad_mask]
+                    coerced = coerced[~bad_mask]
+
+            df[col] = coerced.astype("Int64") if spec.confirmed_type == InferredType.INTEGER else coerced.astype("float64")
+
+        elif spec.confirmed_type == InferredType.DATETIME:
+            coerced = pd.to_datetime(s, errors="coerce", format="mixed")
+            bad_mask = s.notna() & coerced.isna()
+            if bad_mask.any():
+                for idx in df.index[bad_mask]:
+                    row_errors.append({"row": int(idx), "column": col, "value": str(s.loc[idx]), "error": "Invalid datetime"})
+                if spec.drop_invalid_rows:
+                    df = df[~bad_mask]
+                    coerced = coerced[~bad_mask]
+            df[col] = coerced
+
+        elif spec.confirmed_type == InferredType.BOOLEAN:
+            mapped = s.astype(str).str.strip().str.lower().map(
+                {"true": True, "yes": True, "y": True, "1": True, "false": False, "no": False, "n": False, "0": False}
+            )
+            df[col] = mapped
+
+        else:
+            df[col] = s.astype(str).where(s.notna(), None)
+
+    return df.reset_index(drop=True), row_errors
