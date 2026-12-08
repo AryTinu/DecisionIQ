@@ -63,7 +63,10 @@ def _clean_headers(
     new_cols : list[str] = []
 
     for idx, col in enumerate(df.columns) :
-        name = col.strip() if col and col.strip() else f"Unnamed_col_{idx}"
+        name = col.strip()
+        if not name :
+            name = f"unnamed_col_{idx}" 
+            warnings.append(f"Blank col detected; renamed to unnamed")
         if name.startswith("Unnamed:") :
             name = f"unnamed_col_{idx}"
             warnings.append(f"Column {idx} had no header; renamed to '{name}'.")
