@@ -1,6 +1,7 @@
 
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -9,39 +10,49 @@ import {
   CircleAlert,
   Database,
   Sparkles,
-  TrendingUp,
+  Store,
+  Package,
 } from "lucide-react";
 
 import StatCard from "@/components/dashboard/StatCard";
 import SalesChart from "@/components/dashboard/SalesChart";
 import RiskAlerts from "@/components/dashboard/RiskAlerts";
 import QuickActions from "@/components/dashboard/QuickActions";
+import {
+  getDashboardSummary,
+  type DashboardSummary,
+} from "@/lib/api";
 
 export default function DashboardPage() {
-  const handleExport = () => {
-    window.print();
-  };
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getDashboardSummary()
+      .then(setSummary)
+      .catch(() => {
+        setError("Unable to load live data. Check that the backend is running.");
+      });
+  }, []);
+
+  const handleExport = () => window.print();
 
   return (
     <div className="diq-overview">
-      {/* Page heading */}
       <section className="diq-page-heading">
         <div>
           <p className="diq-page-eyebrow">BUSINESS INTELLIGENCE</p>
-
           <h1>Overview</h1>
-
           <p className="diq-page-description">
-            Welcome back! Here&apos;s what&apos;s happening with your business.
+            Retail demand and data quality overview.
           </p>
         </div>
 
         <div className="diq-heading-actions">
           <span className="diq-date-label">
             <span className="diq-live-dot" />
-            Demo workspace
+            {summary ? "Live dataset connected" : "Connecting to API"}
           </span>
-
           <button
             type="button"
             className="diq-outline-button"
@@ -53,103 +64,96 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* Welcome banner */}
       <section className="diq-welcome-banner">
         <div className="diq-welcome-icon">
           <Sparkles size={23} aria-hidden="true" />
         </div>
-
         <div className="diq-welcome-copy">
-          <h2>Your business at a glance</h2>
-
+          <h2>Your retail data at a glance</h2>
           <p>
-            Review performance, spot emerging risks, and explore data-backed
-            business decisions from one workspace.
+            Explore historical demand, product coverage, and data quality
+            from your integrated retail dataset.
           </p>
         </div>
-
-        <Link href="/risk-analysis" className="diq-welcome-link">
-          Explore insights
-          <ArrowRight size={16} aria-hidden="true" />
+        <Link href="/forecasting" className="diq-welcome-link">
+          Explore forecasting <ArrowRight size={16} />
         </Link>
       </section>
 
-      {/* Key performance indicators */}
-      <section
-        className="diq-kpi-grid"
-        aria-label="Business key metrics"
-      >
+      {error && (
+        <p role="alert" className="diq-page-description">
+          {error}
+        </p>
+      )}
+
+      <section className="diq-kpi-grid" aria-label="Dataset key metrics">
         <StatCard
-          title="Total Sales"
-          value="1.24L"
-          change="8.2%"
-          description="vs. previous period"
-          icon={BarChart3}
+          title="Demand Records"
+          value={summary ? summary.total_records.toLocaleString() : "—"}
+          change="Phase 1"
+          description="Integrated demand rows"
+          icon={Database}
           trend="up"
           iconStyle="blue"
         />
 
         <StatCard
-          title="Forecast Revenue"
-          value="1.38L"
-          change="11.3%"
-          description="projected growth"
-          icon={TrendingUp}
+          title="Products"
+          value={summary ? summary.unique_products.toLocaleString() : "—"}
+          change="Catalog"
+          description="Unique product IDs"
+          icon={Package}
           trend="up"
           iconStyle="green"
         />
 
         <StatCard
-          title="Inventory Items"
-          value="8,420"
-          change="2.4%"
-          description="stock level change"
-          icon={Database}
+          title="Stores"
+          value={summary ? summary.unique_stores.toLocaleString() : "—"}
+          change="Coverage"
+          description="Unique store IDs"
+          icon={Store}
           trend="up"
           iconStyle="purple"
         />
 
         <StatCard
-          title="Risk Findings"
-          value="12"
-          change="3 open"
-          description="require review"
+          title="Negative Demand"
+          value={
+            summary ? summary.negative_demand_rows.toLocaleString() : "—"
+          }
+          change="Data quality"
+          description="Rows requiring interpretation"
           icon={CircleAlert}
           trend="down"
           iconStyle="orange"
         />
       </section>
 
-      {/* Charts and risk alerts */}
       <section className="diq-analysis-grid">
         <SalesChart />
         <RiskAlerts />
       </section>
 
-      {/* Quick navigation actions */}
       <QuickActions />
 
-      {/* Business insight summary */}
       <section className="diq-insight-summary">
         <div className="diq-insight-summary-icon">
           <Sparkles size={20} aria-hidden="true" />
         </div>
-
         <div className="diq-insight-summary-copy">
-          <strong>Decision insight</strong>
-
+          <strong>Dataset status</strong>
           <p>
-            Use forecasts alongside current inventory and risk findings
-            before making operational decisions. The figures on this demo
-            page are illustrative, not live business data.
+            {summary
+              ? `Historical data spans ${summary.start_date.slice(0, 10)} to ${summary.end_date.slice(0, 10)}. Average demand is ${summary.average_demand}. Forecasts and risk scores will appear when their models and APIs are implemented.`
+              : "Loading historical dataset statistics..."}
           </p>
         </div>
-
         <Link
           href="/forecasting"
           className="diq-insight-summary-trend"
         >
-          <ArrowUpRight size={17} aria-hidden="true" />
+          <ArrowUpRight size={17} />
           <span>Explore trends</span>
         </Link>
       </section>
